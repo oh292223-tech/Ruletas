@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ruleta</title>
+<meta name="theme-color" content="#121212">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono.svg">
+<style>
+:root{color-scheme:dark;--c:#4CAF50}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;min-height:100dvh;display:flex;flex-direction:column;gap:12px;
+  padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+  background:#121212;color:#E0E0E0;font:16px system-ui,sans-serif}
+button{font:inherit;background:#1E1E1E;color:#E0E0E0;border:0;border-radius:10px;padding:12px}
+button:disabled{opacity:.4}
+#titulo{font-size:1.2rem;font-weight:700;color:var(--c)}
+canvas{width:100%;aspect-ratio:1;margin:auto 0}
+#res{min-height:2.6em;text-align:center;font-size:1.6rem;font-weight:700;overflow-wrap:anywhere}
+#girar{background:var(--c);font-size:1.4rem;font-weight:700;padding:16px}
+nav{display:flex;gap:8px} nav button{flex:1}
+dialog{width:min(94vw,460px);max-height:85dvh;background:#181818;color:#E0E0E0;border:1px solid #333;border-radius:14px}
+dialog::backdrop{background:#000a}
+.fila{display:flex;gap:8px;margin:6px 0;align-items:center}
+.fila>:first-child{flex:1;text-align:left;overflow-wrap:anywhere}
+.ancho{width:100%;margin-top:8px}
+</style>
+</head>
+<body>
+<button id="titulo"></button>
+<canvas id="lienzo"></canvas>
+<div id="res" aria-live="polite"></div>
+<button id="girar">🎲 Girar</button>
+<nav><button id="bOp">➕ Opciones</button><button id="bHi">📜 Historial</button><button id="bRu">⚙️ Ruedas</button></nav>
+<dialog id="panel"></dialog>
+<script>
+const CLAVE='fates_data', PALETA=['#4CAF50','#2196F3','#FF9800','#E91E63','#9C27B0','#00BCD4'];
+const $=id=>document.getElementById(id);
+const nueva=(color,opciones)=>({color,opciones,historial:[]});
+const defecto=()=>({rueda_activa:'Principal',ruedas:{Principal:nueva(PALETA[0],['Opción 1','Opción 2','Opción 3','Opción 4'])}});
+function valida(d){
+  return !!d && !!d.ruedas && Object.hasOwn(d.ruedas,d.rueda_activa) &&
+    Object.values(d.ruedas).every(r=>/^#[0-9a-f]{6}$/i.test(r.color) &&
+      Array.isArray(r.opciones) && Array.isArray(r.historial));
+}
+let datos=defecto(), angulo=0, girando=false;
+try{
+  const t=localStorage.getItem(CLAVE);
+  if(t){
+    let d=null; try{d=JSON.parse(t)}catch(e){}
+    if(valida(d)) datos=d;
+    else{localStorage.setItem(CLAVE+'_copia',t);alert('Los datos estaban dañados. Se creó la rueda por defecto.')}
+  }
+}catch(e){alert('Este navegador no permite guardar datos en esta página.')}
+const rueda=()=>datos.ruedas[datos.rueda_activa];
+function guardar(){
+  try{localStorage.setItem(CLAVE,JSON.stringify(datos))}
+  catch(e){alert('No se pudo guardar.')}
+}
+function tono(hex,f){
+  const d=f>0?255:0;
+  return 'rgb('+[1,3,5].map(i=>{const c=parseInt(hex.substr(i,2),16);return Math.round(c+(d-c)*Math.abs(f))})+')';
+}
+function contraste(hex){
+  const [r,g,b]=[1,3,5].map(i=>parseInt(hex.substr(i,2),16));
+  return r*299+g*587+b*114>140000?'#000':'#fff';
+}
+function dibujar(){
+  const c=$('lienzo'), L=c.clientWidth, p=devicePixelRatio||1;
+  c.width=c.height=L*p;
+  const x=c.getContext('2d'); x.scale(p,p);
+  const m=L/2, R=m-14, ops=rueda().opciones, n=ops.length, base=rueda().color;
+  x.textAlign='center'; x.textBaseline='middle';
+  if(n<2){x.fillStyle='#E0E0E0';x.font='18px system-ui';x.fillText('Añade al menos 2 opciones',m,m);return}
+  const paso=2*Math.PI/n;
+  x.translate(m,m);
+  ops.forEach((op,i)=>{
+    const a=angulo+i*paso, f=(n%2&&i===n-1)?.35:(i%2?-.35:0);
+    x.beginPath();x.moveTo(0,0);x.arc(0,0,R,a,a+paso);x.closePath();
+    x.fillStyle=tono(base,f);x.fill();x.strokeStyle='#121212';x.lineWidth=2;x.stroke();
+    x.save();
+    const medio=a+paso/2, izq=Math.cos(medio)<0;
+    x.rotate(izq?medio+Math.PI:medio);
+    x.fillStyle=f<0?'#fff':contraste(base);
+    x.font='bold '+Math.max(10,18-n/3)+'px system-ui';
+    let t=op; while(t&&x.measureText(t===op?t:t+'…').width>R*.65) t=t.slice(0,-1);
+    x.fillText(t===op?t:t+'…',(izq?-1:1)*R*.6,0);
+    x.restore();
+  });
+  x.beginPath();x.arc(0,0,R*.1,0,7);x.fillStyle='#121212';x.fill();x.strokeStyle='#E0E0E0';x.stroke();
+  x.beginPath();x.moveTo(-12,-R-13);x.lineTo(12,-R-13);x.lineTo(0,-R+14);x.fillStyle='#E0E0E0';x.fill();
+}
+function refrescar(){
+  document.documentElement.style.setProperty('--c',rueda().color);
+  $('titulo').textContent=datos.rueda_activa+' ▾';
+  $('girar').style.color=contraste(rueda().color);
+  $('girar').disabled=rueda().opciones.length<2;
+  dibujar();
+}
+function cambio(){angulo=0;$('res').textContent='';guardar();refrescar()}
+function girar(){
+  const ops=rueda().opciones;
+  if(girando||ops.length<2)return;
+  girando=true;$('res').textContent='';
+  document.querySelectorAll('body>button,nav button').forEach(b=>b.disabled=true);
+  const i=Math.floor(Math.random()*ops.length), paso=2*Math.PI/ops.length, V=2*Math.PI;
+  const destino=1.5*Math.PI-(i+.5+(Math.random()-.5)*.7)*paso;
+  const origen=angulo, delta=((destino-origen)%V+V)%V+5*V, t0=performance.now();
+  requestAnimationFrame(function anima(ahora){
+    const t=Math.min(1,Math.max(0,(ahora-t0)/3000));
+    angulo=(origen+delta*(1-(1-t)**3))%V;dibujar();
+    if(t<1)return requestAnimationFrame(anima);
+    girando=false;
+    document.querySelectorAll('button').forEach(b=>b.disabled=false);
+    $('res').textContent='🎯 '+ops[i];
+    const d=new Date(), z=v=>String(v).padStart(2,'0');
+    rueda().historial.push({fecha:`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`,ganadora:ops[i]});
+    guardar();
+  });
+}
+function el(tag,texto,accion){
+  const e=document.createElement(tag);
+  if(texto)e.textContent=texto;
+  if(accion)e.onclick=accion;
+  return e;
+}
+function panel(titulo,nodos){
+  const p=$('panel');
+  p.replaceChildren(el('h3',titulo),...nodos);
+  const b=el('button','Cerrar',()=>p.close());b.className='ancho';p.append(b);
+  if(!p.open)p.showModal();
+}
+function fila(...nodos){const f=el('div');f.className='fila';f.append(...nodos);return f}
+function boton(texto,accion){const b=el('button',texto,accion);b.className='ancho';return b}
+const pedir=(t,v='')=>(prompt(t,v)||'').trim();
+
+function verOpciones(){
+  const ops=rueda().opciones;
+  panel('Opciones de '+datos.rueda_activa,[
+    ...ops.map((o,i)=>fila(el('span',o),el('button','✕',()=>{ops.splice(i,1);cambio();verOpciones()}))),
+    boton('Añadir',()=>{const t=pedir('Nueva opción');if(t&&!ops.includes(t)){ops.push(t);cambio();verOpciones()}})
+  ]);
+}
+function verHistorial(){
+  const h=rueda().historial;
+  panel('Historial de '+datos.rueda_activa,[
+    ...[...h].reverse().map(e=>el('p',e.fecha+' → '+e.ganadora)),
+    boton('Borrar historial',()=>{if(confirm('¿Borrar el historial?')){h.length=0;guardar();verHistorial()}})
+  ]);
+}
+function libre(n){
+  if(n&&Object.hasOwn(datos.ruedas,n)){alert('Ese nombre ya existe.');return false}
+  return !!n&&n!=='__proto__';
+}
+function verRuedas(){
+  const act=datos.rueda_activa, listo=()=>{cambio();verRuedas()};
+  const color=el('input');color.type='color';color.value=rueda().color;
+  color.onchange=()=>{rueda().color=color.value;listo()};
+  const archivo=el('input');archivo.type='file';archivo.accept='.json,application/json';
+  archivo.onchange=async()=>{
+    try{
+      const d=JSON.parse(await archivo.files[0].text());
+      if(!valida(d))throw 0;
+      if(confirm('¿Reemplazar todas tus ruedas con las del archivo?')){datos=d;listo()}
+    }catch(e){alert('Ese archivo no es válido.')}
+  };
+  panel('Ruedas',[
+    ...Object.keys(datos.ruedas).map(n=>boton((n===act?'● ':'')+n,()=>{datos.rueda_activa=n;listo()})),
+    el('hr'),
+    boton('Nueva rueda',()=>{const n=pedir('Nombre de la rueda');if(libre(n)){
+      datos.ruedas[n]=nueva(PALETA[Math.floor(Math.random()*PALETA.length)],['Opción 1','Opción 2']);
+      datos.rueda_activa=n;listo()}}),
+    boton('Renombrar la activa',()=>{const n=pedir('Nuevo nombre',act);if(n!==act&&libre(n)){
+      datos.ruedas=Object.fromEntries(Object.entries(datos.ruedas).map(([k,v])=>[k===act?n:k,v]));
+      datos.rueda_activa=n;listo()}}),
+    boton('Eliminar la activa',()=>{
+      if(Object.keys(datos.ruedas).length<2)return alert('Debe quedar al menos una.');
+      if(confirm('¿Eliminar «'+act+'»?')){delete datos.ruedas[act];datos.rueda_activa=Object.keys(datos.ruedas)[0];listo()}}),
+    fila(el('span','Color de la activa'),color),
+    el('hr'),
+    boton('Guardar copia (fates_data.json)',()=>{
+      const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(datos,null,4)],{type:'application/json'}));
+      a.download='fates_data.json';a.click()}),
+    el('p','Restaurar desde una copia:'),archivo
+  ]);
+}
+$('girar').onclick=girar;
+$('bOp').onclick=verOpciones;
+$('bHi').onclick=verHistorial;
+$('bRu').onclick=$('titulo').onclick=verRuedas;
+addEventListener('resize',dibujar);
+guardar();refrescar();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
